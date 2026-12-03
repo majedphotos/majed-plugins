@@ -1640,14 +1640,57 @@ LABELS = {
                script_hint='مقسوم على اللقطات. كل جزء ينقال بلقطته، وبين الجمل سكتة قصيرة.',
                shot='لقطة', say='تقول', direction='التوجيه', before='قبل لا تصوّر', about='حوالي', sec='ث', seconds='ثانية',
                key_pen='بالرصاص: اللي ينصوّر', key_ov='ملوّن ومنقّط: اللي ينركّب بالمونتاج', key_note='بسهم: ملاحظة وقت التصوير',
-               tall='طولي', wide='عرضي', square='مربع', no_speech='بلا كلام', sketch='سكتش اللقطة'),
+               tall='طولي', wide='عرضي', square='مربع', no_speech='بلا كلام', sketch='سكتش اللقطة',
+               mode_camera='🎥 قدام الكاميرا', mode_voiceover='🎙️ فويس أوفر',
+               note_camera='قدام الكاميرا: تقول الكلام وأنت بالكادر.',
+               note_voiceover='فويس أوفر: صوّر اللقطة بلا كلام، والكلام تسجّله بروحه بعدين وينركّب عليها.',
+               note_silent='فويس أوفر: صوّر اللقطة بلا كلام.',
+               shot_one='اللقطة', shot_many='اللقطات', and_=' و',
+               before_vo='%(vo_word)s %(vo)s فويس أوفر: صوّرها بلا كلام، وسجّل صوتها بعد التصوير بمكان هادي والجوال قريب من فمك.',
+               before_cam='%(cam_word)s %(cam)s قدام الكاميرا: تقول كلامها وأنت بالكادر.',
+               before_all_cam='كل اللقطات قدام الكاميرا: تقول الكلام وأنت بالكادر، وما فيه فويس أوفر.',
+               before_all_vo='كل اللقطات فويس أوفر: صوّرها بلا كلام، وسجّل الصوت بعد التصوير بمكان هادي والجوال قريب من فمك.'),
     'en': dict(board='Storyboard', script='Full script', for_shoot='to shoot',
                script_hint='Split by shot. Say each part in its shot, with a short pause between sentences.',
                shot='Shot', say='Say', direction='Direction', before='Before you shoot', about='about', sec='s', seconds='seconds',
                key_pen='Pencil: what you film', key_ov='Colored & dashed: added in the edit', key_note='With an arrow: a note for the shoot',
-               tall='Vertical', wide='Horizontal', square='Square', no_speech='No speech', sketch='Shot sketch'),
+               tall='Vertical', wide='Horizontal', square='Square', no_speech='No speech', sketch='Shot sketch',
+               mode_camera='🎥 On camera', mode_voiceover='🎙️ Voiceover',
+               note_camera='On camera: you say the lines while in frame.',
+               note_voiceover='Voiceover: film this shot without talking; record the lines separately and lay them over it.',
+               note_silent='Voiceover: film this shot without talking.',
+               shot_one='Shot', shot_many='Shots', and_=', ',
+               before_vo='%(vo_word)s %(vo)s are voiceover: film them silent, then record the audio afterwards somewhere quiet with the phone close to your mouth.',
+               before_cam='%(cam_word)s %(cam)s are on camera: say the lines while in frame.',
+               before_all_cam='Every shot is on camera: say the lines while in frame. No voiceover.',
+               before_all_vo='Every shot is voiceover: film silent, then record the audio afterwards somewhere quiet.'),
 }
 RATIOS = {'9:16': (270, 480), '16:9': (480, 270), '1:1': (360, 360), '4:5': (320, 400), '3:4': (300, 400)}
+MODES = {'camera': 'camera', 'cam': 'camera', 'oncamera': 'camera',
+         'voiceover': 'voiceover', 'vo': 'voiceover', 'voice': 'voiceover'}
+
+
+def shot_mode(sh):
+    """camera (يتكلم وهو بالكادر) أو voiceover (يصوّر بلا كلام والصوت ينسجّل بروحه) — أو None لو ناقص/غلط."""
+    m = re.sub(r'[\s_\-]', '', str(sh.get('mode') or '').lower())
+    return MODES.get(m)
+
+
+def mode_before(modes, L):
+    """أول نقطة بـ«قبل لا تصوّر»: أرقام لقطات الفويس وأرقام لقطات الكاميرا."""
+    cam = [i for i, m in enumerate(modes, 1) if m == 'camera']
+    vo = [i for i, m in enumerate(modes, 1) if m == 'voiceover']
+    if not cam and not vo:
+        return ''
+    known = None not in modes          # لقطة بلا mode صحيح؟ لا نقول «كل اللقطات»
+    if not vo and known:
+        return L['before_all_cam']
+    if not cam and known:
+        return L['before_all_vo']
+    nums = lambda ns: L['and_'].join(str(n) for n in ns)
+    word = lambda ns: L['shot_one'] if len(ns) == 1 else L['shot_many']
+    d = dict(vo=nums(vo), cam=nums(cam), vo_word=word(vo), cam_word=word(cam))
+    return ' '.join(([L['before_vo'] % d] if vo else []) + ([L['before_cam'] % d] if cam else []))
 
 
 def shots_word(n, lang):
@@ -1735,8 +1778,15 @@ def build(spec):
         dur = float(sh['seconds']) if sh.get('seconds') is not None else (n / pace if n else 2.5)
         times.append((t, t + dur)); t += dur
     total = t
-    svgs = []; cards = []; maps = []
+    svgs = []; cards = []; maps = []; modes = []
     for i, sh in enumerate(shots, 1):
+        mode = shot_mode(sh); modes.append(mode)
+        if mode is None:
+            issues.append('اللقطة %d: حقل mode %s — كل لقطة لازم يكون لها "mode": "camera" (يتكلم وهو بالكادر) أو "voiceover" (يصوّر بلا كلام والصوت ينسجّل بروحه)'
+                          % (i, 'ناقص' if not sh.get('mode') else 'قيمته %r غلط' % sh.get('mode')))
+        ttl = str(sh.get('title', '')).strip()
+        if '🎥' in ttl or '🎙' in ttl or ttl.startswith(('قدام الكاميرا', 'فويس أوفر', 'فويس اوفر', 'تصوير قدام')):
+            issues.append('اللقطة %d: شيل «قدام الكاميرا / فويس أوفر» من العنوان — الشارة تطلع لحالها من mode' % i)
         try:
             s, iss = draw_shot(sh, i, pal, W, H, character)
         except SystemExit:
@@ -1745,8 +1795,10 @@ def build(spec):
             raise SystemExit('اللقطة %d («%s»): وصف الكادر فيه شي ناقص أو غلط — %s: %s. راجع الحقول بـ references/shot-language.md'
                              % (i, sh.get('title', ''), type(ex).__name__, ex))
         issues += ['اللقطة %d: %s' % (i, m) for m in iss]
+        if mode == 'camera' and not s.faces:
+            issues.append('اللقطة %d: mode قدام الكاميرا بس ما فيه وجه بالرسمة — لو الكلام ينسجّل بروحه خلها "voiceover"، ولو يتكلم وهو بالكادر حط الشخص' % i)
         pc = lambda bx: 'x %3d-%-3d  y %3d-%-3d' % (round(bx[0] / W * 100), round(bx[2] / W * 100), round(bx[1] / H * 100), round(bx[3] / H * 100))
-        mp = ['اللقطة %d «%s»' % (i, sh.get('title', ''))]
+        mp = ['اللقطة %d «%s»%s' % (i, sh.get('title', ''), ' [%s]' % L['mode_' + mode] if mode else '')]
         mp += ['  %-34s %s' % ('راس (مع غطاه)', pc(f)) for f in s.faces]
         mp += ['  %-34s %s' % ('جسم', pc(bd)) for bd in s.bodies]
         mp += ['  %-34s %s' % ('إيد', pc((hx - hr, hy - hr, hx + hr, hy + hr))) for hx, hy, hr in s.hands]
@@ -1771,15 +1823,23 @@ def build(spec):
         if not dirs:
             issues.append('اللقطة %d: بلا «توجيه» — اكتب سطرين: وين يقعد/يوقف وشنو يسوي' % i)
         callout = '<div class="callout"><p>%s</p></div>' % escape(str(sh['callout'])) if sh.get('callout') else ''
-        cards.append('<section class="card shot"><div class="shot-head"><span class="num">%02d</span><h2>%s</h2><span class="chip line">%s</span></div>'
-                     '<div class="sketch">%s</div><div><h3>%s</h3><p class="say">%s</p></div><div><h3>%s</h3><ul>%s</ul></div>%s</section>'
-                     % (i, escape(str(sh.get('title', ''))), escape(str(tchip)), svg, L['say'], say, L['direction'], dirs, callout))
+        badge = modenote = ''
+        if mode:
+            badge = '<span class="mode %s">%s</span>' % (mode, escape(L['mode_' + mode]))
+            nkey = 'note_silent' if (mode == 'voiceover' and not txt.strip() and sh.get('say') is None) else 'note_' + mode
+            modenote = '<div class="modenote %s"><p>%s</p></div>' % (mode, escape(L[nkey]))
+        cards.append('<section class="card shot"><div class="shot-head"><span class="num">%02d</span>%s<h2>%s</h2><span class="chip line">%s</span></div>'
+                     '<div class="sketch">%s</div><div><h3>%s</h3><p class="say">%s</p></div><div><h3>%s</h3><ul>%s</ul></div>%s%s</section>'
+                     % (i, badge, escape(str(sh.get('title', ''))), escape(str(tchip)), svg, L['say'], say, L['direction'], dirs, modenote, callout))
     rows = ''
     for p in parts:
         sh = p.get('shot'); shl = ' · '.join(str(v) for v in sh) if isinstance(sh, list) else sh
         rows += ('<div class="row"><span class="chip line part">%s</span><div class="txt">%s</div><span class="chip soft">%s %s</span></div>'
                  % (escape(str(p.get('part', ''))), escape(str(p.get('text', ''))).replace('\n', '<br>'), L['shot'], shl))
     before = ''.join('<li>%s</li>' % escape(str(b)) for b in (spec.get('before') or []))
+    mb = mode_before(modes, L)
+    if before and mb:            # أول نقطة دايماً: أي لقطة فويس وأي لقطة كاميرا
+        before = '<li class="modes">%s</li>' % escape(mb) + before
     if not before:
         issues.append('قسم «قبل لا تصوّر» فاضي — حط 3 إلى 5 نقاط من واقع اللقطات (شنو يجهّز، الإضاءة، الخصوصية بالشاشات)')
     approx = max(1, int(round(total)))
@@ -1825,6 +1885,14 @@ h3{margin:0 0 4px;font-size:14px;font-weight:800;color:var(--accent)}
 ul{margin:0;padding-inline-start:20px;font-size:15px;line-height:1.75}
 .callout{border:1.5px dashed var(--accent);border-radius:10px;padding:10px 12px;background:var(--soft)}
 .callout p{margin:0;font-size:15px;line-height:1.75;font-weight:700}
+.mode{font-size:14px;font-weight:800;padding:4px 12px;border-radius:99px;white-space:nowrap}
+.mode.camera{background:var(--accent);color:var(--card);border:2px solid var(--accent)}
+.mode.voiceover{background:var(--card);color:var(--accent);border:2px dashed var(--accent)}
+.modenote{border-radius:10px;padding:8px 12px;background:var(--soft)}
+.modenote.camera{border:1.5px solid var(--accent)}
+.modenote.voiceover{border:1.5px dashed var(--accent)}
+.modenote p{margin:0;font-size:14px;line-height:1.7;font-weight:700}
+li.modes{font-weight:800}
 footer{font-size:12px;color:var(--muted);text-align:center}
 @media (max-width:520px){h1{font-size:26px}.wrap{padding:20px 12px 40px}}
 @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.card,.key{break-inside:avoid}.wrap{padding:0}}
