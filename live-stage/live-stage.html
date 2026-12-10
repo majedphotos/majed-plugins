@@ -74,6 +74,12 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);overflow:hidd
 .wg.cards{--basis:100%;align-items:stretch;justify-content:stretch;min-height:28vh}
 .cardgrid{width:100%;height:100%;display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:1.6vw}
 .card{display:flex;flex-direction:column;justify-content:flex-end;gap:.8vh;min-width:0;min-height:0;padding:2.4vh 1.6vw;border-radius:26px;box-shadow:0 1.2vh 4vh rgba(20,20,26,.12);animation:pop .7s cubic-bezier(.2,1.3,.4,1) both;animation-delay:calc(var(--i) * 80ms)}
+.card{position:relative}
+.card .rank{position:absolute;inset-block-start:.35em;inset-inline-start:.45em;font-family:var(--display);font-weight:700;line-height:1;font-size:clamp(18px,calc(3.6vw / var(--scale,1)),64px);opacity:.85}
+.cards.many .cardgrid{gap:1.2vh .9vw}
+.cards.many .card{padding:1.2vh 1vw;border-radius:18px;justify-content:center;align-items:center;text-align:center}
+.cards.many .card h2{font-size:clamp(15px,min(1.9vw,3.6vh),40px)}
+.cards.many .card .rank{font-size:clamp(13px,min(1.5vw,2.6vh),30px);inset-block-start:.5em;inset-inline-start:.6em}
 .card.light{border:2px solid var(--line);box-shadow:0 1.2vh 4vh rgba(20,20,26,.06)}
 .card h2{font-family:var(--display);font-weight:600;font-size:clamp(18px,calc(4.4vw / var(--scale,1)),84px);line-height:1.1;margin:0;text-wrap:balance;overflow-wrap:anywhere}
 .card p{margin:0;font-size:clamp(12px,calc(1.7vw / var(--scale,1)),30px);opacity:.72}
@@ -129,6 +135,10 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);overflow:hidd
 .hide-ui .scn{display:none}
 /* رسم حر: الخطوط ترسم نفسها كأنها على سبورة */
 .sketch{--basis:44vw}
+.sksvg{color:var(--ink);width:min(100%,62vh);aspect-ratio:1;max-height:56vh}
+.sksvg .s{stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;animation:draw .9s ease forwards;animation-delay:calc(var(--i)*.14s)}
+.sksvg .f{animation:draw .9s ease forwards,fillin .6s ease forwards;animation-delay:calc(var(--i)*.14s),calc(var(--i)*.14s + .7s)}
+.sksvg text{font-family:var(--display);font-size:5.5px;text-anchor:middle;dominant-baseline:middle;opacity:0;animation:appear .5s ease forwards;animation-delay:calc(var(--i)*.14s + .4s)}
 .sksvg{width:min(100%,62vh);aspect-ratio:1;max-height:56vh}
 .sksvg .s{stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;animation:draw .9s ease forwards;animation-delay:calc(var(--i)*.14s)}
 .sksvg .f{animation:draw .9s ease forwards,fillin .6s ease forwards;animation-delay:calc(var(--i)*.14s),calc(var(--i)*.14s + .7s)}
@@ -530,15 +540,16 @@ function setMapRegion(node,region){
     if(k<1) svg._raf=requestAnimationFrame(tick);
   })(t0);
 }
-function buildCards(cards){
-  const node=el('div','wg cards'); const n=cards.length;
+function buildCards(cards,ranked){
+  const n=cards.length, node=el('div','wg cards'+(n>12?' many':''));
   const grid=el('div','cardgrid');
-  grid.style.setProperty('--cols',n<=4?n:Math.ceil(n/2));
-  grid.style.setProperty('--scale',n<=4?1:n<=8?1.5:2);
+  grid.style.setProperty('--cols',n<=4?n:n<=8?Math.ceil(n/2):n<=12?4:n<=20?5:6);
+  grid.style.setProperty('--scale',n<=4?1:n<=8?1.5:n<=12?2:2.6);
   cards.forEach((c,i)=>{
-    const d=el('div','card'+(luminance(c.color)>0.93?' light':'')); d.style.setProperty('--i',i);
+    const d=el('div','card'+(luminance(c.color)>0.93?' light':'')); d.style.setProperty('--i',n>12?i/3:i);
     d.style.background=c.color; d.style.color=luminance(c.color)>0.6?'#14141a':'#ffffff';
-    d.append(el('h2','',c.title||'')); if(c.sub) d.append(el('p','',c.sub));
+    if(ranked) d.append(el('span','rank',String(i+1)));
+    d.append(el('h2','',c.title||'')); if(c.sub&&n<=12) d.append(el('p','',c.sub));
     grid.append(d);
   });
   node.append(grid); return node;
@@ -682,6 +693,27 @@ function confetti(){
     if(life<3.4) requestAnimationFrame(frame); else c.remove();
   })(t0);
 }
+function buildSketch(a){
+  const NS='http://www.w3.org/2000/svg', node=el('div','wg sketch');
+  if(a.title) node.append(el('h3','',a.title));
+  const svg=document.createElementNS(NS,'svg'); svg.setAttribute('class','sksvg'); svg.setAttribute('viewBox','-5 -5 110 110');
+  const mk=(tag,attrs,i,cls)=>{const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); e.setAttribute('class',cls); e.style.setProperty('--i',i); svg.append(e); return e;};
+  a.shapes.forEach((sh,i)=>{
+    const c=sh.color||'currentColor', cls=sh.fill?'s f':'s', base={stroke:c,fill:c,'fill-opacity':0,pathLength:1};
+    if(sh.k==='circle') mk('circle',{...base,cx:sh.x,cy:sh.y,r:sh.r},i,cls);
+    else if(sh.k==='rect') mk('rect',{...base,x:sh.x,y:sh.y,width:sh.w,height:sh.h,rx:1.5},i,cls);
+    else if(sh.k==='line'||sh.k==='arrow'){
+      mk('line',{...base,x1:sh.x1,y1:sh.y1,x2:sh.x2,y2:sh.y2},i,'s');
+      if(sh.k==='arrow'){ const ang=Math.atan2(sh.y2-sh.y1,sh.x2-sh.x1), L=4;
+        const p=[[sh.x2,sh.y2],[sh.x2-L*Math.cos(ang-.45),sh.y2-L*Math.sin(ang-.45)],[sh.x2-L*Math.cos(ang+.45),sh.y2-L*Math.sin(ang+.45)]];
+        mk('polygon',{...base,points:p.map(q=>q.join(',')).join(' ')},i+.5,'s f').style.setProperty('--fo',1); }
+    }
+    else if(sh.k==='poly') mk(sh.close?'polygon':'polyline',{...base,points:sh.points.map(q=>q.join(',')).join(' ')},i,sh.close?cls:'s');
+    else if(sh.k==='text'){ const t=mk('text',{x:sh.x,y:sh.y,fill:c},i,''); t.textContent=sh.text; }
+  });
+  node.append(svg); if(a.label) node.append(el('div','lbl',a.label));
+  return node;
+}
 function buildKeyword(text){ const node=el('div','wg kw'); node.append(el('div','kwtext',text)); return node; }
 
 /* ---------- تنفيذ الأوامر ---------- */
@@ -701,7 +733,7 @@ function apply(a){
       const ex=wgs.get('list');
       if(ex && ex.n===n){ if(!ex.deckItems) (a.items||[]).forEach((t,i)=>{if(t) fillSlot(i+1,t);}); return; }
       if(!guard('list:'+n)) return;
-      const rec=mount('list','list',buildList(n,a.title||(n+' نقاط')),{summary:'قائمة '+n+' عناصر: '+(a.title||'')});
+      const rec=mount('list','list',buildList(n,a.title||(n+' نقاط')),{summary:'قائمة '+n+' عناصر: '+(a.title||'')+' — '+(a.items||[]).filter(Boolean).join('، ')});
       rec.n=n;
       if(a.reveal) rec.deckItems=a.items; else (a.items||[]).forEach((t,i)=>{if(t) fillSlot(i+1,t);});
       break;
@@ -715,9 +747,9 @@ function apply(a){
       break;
     }
     case 'cards': {
-      const sig='cards:'+JSON.stringify(a.cards), ex=wgs.get('cards');
+      const sig='cards:'+!!a.ranked+JSON.stringify(a.cards), ex=wgs.get('cards');
       if(ex&&ex.sig===sig) return; if(!guard(sig)) return;
-      mount('cards','cards',buildCards(a.cards),{summary:'بطاقات '+a.cards.length}).sig=sig; break;
+      mount('cards','cards',buildCards(a.cards,a.ranked),{summary:'بطاقات '+a.cards.length+': '+a.cards.map(c=>c.title).join('، ')}).sig=sig; break;
     }
     case 'bars': {
       const sig='bars:'+JSON.stringify(a.items), ex=wgs.get('bars');
@@ -845,7 +877,8 @@ const SYS=`أنت مخرج شاشة عرض حي. {{SPEAKER}} يتكلم بلهج
 {"t":"counter","value":30,"suffix":"%","label":"من الناس"}  (suffix: "%" أو " مليون" أو " ألف" أو "" )
 {"t":"list","title":"٣ أسباب","items":["السبب الأول","السبب الثاني","السبب الثالث"]}  (عدد العناصر هو عدد الخانات)
 {"t":"map","region":"africa"} أو {"t":"map","region":"kenya"}  (فقط هذان متاحان)
-{"t":"cards","cards":[{"title":"عنوان قصير","sub":"سطر قصير أو فارغ","color":"#RRGGBB"}]}  (حتى ١٢ بطاقة)
+{"t":"cards","cards":[{"title":"عنوان قصير","sub":"سطر قصير أو فارغ","color":"#RRGGBB"}],"ranked":false}  (حتى 24 بطاقة. التزم بالعدد المطلوب بالضبط: طلب 20 يعني 20 بطاقة. إذا أكثر من 12 خل sub فارغ. أكثر من 10 عناصر = cards مو list)
+إذا طلب ترتيب أو تعديل على المعروض (رتبهم، حسب الأكثر استخدام، رقمهم، حولهم): ردّ بكل العناصر المعروضة نفسها بعد التعديل في cards مع "ranked":true عشان تطلع الأرقام 1 و2 و3. رتّب حسب معرفتك العامة بدون ما تكتب أي نسب أو إحصائيات
 {"t":"bars","title":"عنوان","items":[{"label":"٢٠٢٣","value":40,"unit":"٪"}]}  (حتى ٦)
 {"t":"timeline","title":"عنوان","items":[{"label":"٢٠٢٠","sub":"وصف قصير"}]}  (حتى ٦، وإذا قال "من ٢٠٢٠ لين ٢٠٢٤" فالبداية والنهاية لازم تكون موجودة)
 {"t":"keyword","text":"كلمة أو عبارة قصيرة"}
@@ -878,7 +911,7 @@ function aiEnabled(){return (store.get('ls_mode')==='sub' || !!store.get('ls_key
 let aiBusy=false, aiPending=false, aiTimer=null;
 function scheduleAI(delay){ if(!aiEnabled()) return; clearTimeout(aiTimer); aiTimer=setTimeout(runAI,delay); }
 function setStat(t){const s=$('#aiStat'); if(s) s.textContent=t;}
-const DRAW_WORDS=['عطني','هات','حطلي','ارسم','رسم','طلع','اطلع','سوي','سولي','وري','ورني','اعرض','قارن','مقارن','زمني','بياني','جدول','خريطه','بطاقات','شكل','دايره','دائره','مخطط','سهم'];
+const DRAW_WORDS=['عطني','حطلي','رتب','صنف','حولهم','غيرهم','بدلهم','زيدهم','رقمهم','ارسم','رسم','طلع','اطلع','سوي','سولي','وري','ورني','اعرض','قارن','مقارن','زمني','بياني','جدول','خريطه','بطاقات','شكل','دايره','دائره','مخطط','سهم'];
 const wantsDrawing=t=>tokenize(t||'').some(w=>DRAW_WORDS.some(k=>w===k||w.startsWith(k)||(w.length>3&&w.slice(1).startsWith(k))));
 let thinkT=null;
 function thinking(on){ clearTimeout(thinkT); $('#thinking').classList.toggle('on',on); if(on) thinkT=setTimeout(()=>thinking(false),8000); }
@@ -913,13 +946,17 @@ async function runAI(){
     const ln=key.split('|')[0];
     if(asked&&aiKey!==key&&aiKey.split('|')[0]===ln&&dropped!==ln){ dropped=ln; aiPending=true; return; }
     // طلب صريح ورجع فاضي: محاولة ثانية
-    if(asked&&!acts(data).length){ const r2=await call(mkMsg({تنبيه:'المتحدث طلب رسماً صراحة. ردّك السابق كان فارغاً، لازم ترد برسم الآن'})); if(r2.ok) data=await r2.json(); }
+    if(asked&&!acts(data).length){ const r2=await call(mkMsg({تنبيه:'ردّك السابق كان فارغاً. إذا الجملة طلب رسم أو تعديل على المعروض فردّ به الآن، وإذا كلام عادي خلها فارغة'})); if(r2.ok) data=await r2.json(); }
     setStat('يشتغل · '+toEn(Math.round(performance.now()-t0))+' ms');
     // طلب "بطاقات" ورجعت قائمة: حوّلها بطاقات
     const askedCards=/(بطاق|كرت|كروت|كارد)/.test(norm(said));
-    acts(data).slice(0,3).map(a=>askedCards&&a&&a.t==='list'&&Array.isArray(a.items)&&a.items.filter(Boolean).length
-      ?{t:'cards',cards:a.items.filter(Boolean).map((x,i)=>({title:String(x),sub:'',color:COLORS[DEFAULT_ORDER[i%12]].hex}))}:a)
-      .map(sanitize).filter(Boolean).forEach(apply);
+    const todo=acts(data).slice(0,3).map(a=>askedCards&&a&&a.t==='list'&&Array.isArray(a.items)&&a.items.filter(Boolean).length
+      ?{t:'cards',cards:a.items.filter(Boolean).map((x,i)=>({title:String(x),sub:'',color:COLORS[DEFAULT_ORDER[i%12]].hex})),ranked:a.ranked}:a)
+      .map(sanitize).filter(Boolean);
+    // طلب صريح = رسمة جديدة تاخذ الشاشة، إلا لو قال زيد أو جنبها
+    const keepOld=tokenize(said).some(w=>/^(زيد|ضيف|اضف|جنب|معاها|معاهم|كمل)/.test(w));
+    if(asked&&!keepOld&&todo.some(a=>!['clear','confetti','scene','keyword'].includes(a.t))) [...wgs.keys()].forEach(k=>drop(k,true));
+    todo.forEach(apply);
   }catch(e){ doneKey=''; setStat('تعذّر الاتصال'); }
   finally{ aiBusy=false; thinking(false); if(aiPending){aiPending=false; scheduleAI(0);} }
 }
@@ -934,15 +971,16 @@ function sanitize(a){
       return {t:'counter',value:v,suffix:suf,label:s(a.label,40)};
     }
     case 'list': {
-      const items=Array.isArray(a.items)?a.items.slice(0,10).map(x=>s(x,80)):[];
+      const items=Array.isArray(a.items)?a.items.slice(0,24).map(x=>s(x,80)):[];
+      if(items.length>10) return sanitize({t:'cards',ranked:true,cards:items.map(x=>({title:x.split(/[:：]/)[0]}))});   // قائمة طويلة ما تكفي الشاشة
       const n=items.length||Number(a.n); if(!(n>=2&&n<=10)) return null;
       return {t:'list',n,title:s(a.title,30),items,reveal:!!a.reveal};
     }
     case 'map': return (a.region==='africa'||a.region==='kenya')?{t:'map',region:a.region}:null;
     case 'cards': {
       if(!Array.isArray(a.cards)||!a.cards.length) return null;
-      const cards=a.cards.slice(0,12).map((c,i)=>({title:s(c&&c.title,40),sub:s(c&&c.sub,60),color:/^#[0-9a-f]{6}$/i.test(c&&c.color||'')?c.color:COLORS[DEFAULT_ORDER[i%12]].hex}));
-      return {t:'cards',cards};
+      const cards=a.cards.slice(0,24).map((c,i)=>({title:s(c&&c.title,40),sub:s(c&&c.sub,60),color:/^#[0-9a-f]{6}$/i.test(c&&c.color||'')?c.color:COLORS[DEFAULT_ORDER[i%12]].hex}));
+      return {t:'cards',cards,ranked:!!a.ranked};
     }
     case 'bars': {
       if(!Array.isArray(a.items)) return null;
