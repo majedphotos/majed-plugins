@@ -152,7 +152,7 @@ class H(BaseHTTPRequestHandler):
                     said = u.get("الجملة_الحالية") or (u.get("الجمل_الأخيرة") or [""])[-1]
                 except Exception:
                     said = ""
-                sys.stderr.write(f"[هايكو {ms}ms] قلت: {said[:70]}\n           رد: {txt[:160]}\n")
+                sys.stderr.write(f"{time.strftime('%H:%M:%S')} [هايكو {ms}ms] قلت: {said[:70]}\n           رد: {txt[:160]}\n")
                 return self._json({"content": [{"type": "text", "text": txt}], "ms": ms})
             except Exception as e:
                 return self._json({"error": {"message": str(e)}}, 500)

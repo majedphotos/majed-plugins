@@ -796,6 +796,7 @@ function renderWords(line,text){
   for(let i=spans.length-1;i>=words.length;i--) spans[i].remove();
 }
 const joinYears=t=>t.replace(/(^|\s)(19|20)\s(\d{2})(?=\s|$|[،.؟?!])/g,'$1$2$3');
+let lineNo=0, aiKey='', aiText='', doneKey='', dropped='';
 function handleText(text,isFinal){
   if(!text) return;
   text=joinYears(text);
@@ -818,8 +819,13 @@ function handleText(text,isFinal){
   if(isFinal){
     curLine=null; lineApplied.clear(); lineScene=false;
     recent.push(text); recent=recent.slice(-4);
+    aiKey=lineNo+'|'+norm(text); aiText=text; lineNo++;
     scheduleAI(0);
-  } else scheduleAI(500);
+  } else {
+    aiKey=lineNo+'|'+norm(text); aiText=text;
+    // ننطر الجملة تكمل: "اعرض لي خمس" لحالها تطلّع رسمة غلط وتأخر الطلب الصحيح
+    scheduleAI(wantsDrawing(text)?900:1200);
+  }
 }
 
 /* ---------- الفهم الذكي (هايكو) ---------- */
@@ -829,7 +835,7 @@ const store={
 };
 const SYS=`أنت مخرج شاشة عرض حي. {{SPEAKER}} يتكلم بلهجة {{DIALECT}} أمام جمهور، وكلامه يطلع مكتوباً تلقائياً. مهمتك الوحيدة اختيار رسوم متحركة تطلع فوق الكلام.
 تصلك آخر جمل منطوقة، والرسوم المعروضة حالياً، ومحتوى العرض الجاهز إن وُجد. ردّ بـ JSON فقط بهذا الشكل: {"actions":[...]}.
-لا تكرر رسماً معروضاً أصلاً. الكلام العادي بدون ما يستحق رسماً يعني قائمة فارغة.
+لا تكرر رسماً معروضاً أصلاً، إلا إذا وصلك "طلب_صريح_نفذه_الآن": هذا ينفّذ دائماً حتى لو يشبه المعروض، وممنوع ترد عليه بقائمة فارغة إلا لو كان مو طلب رسم أبداً. الكلام العادي بدون ما يستحق رسماً يعني قائمة فارغة.
 أهم قاعدة: إذا طلب منك المتحدث شيئاً صراحة (طلّع، ارسم، سوّ، وريهم، اعرض، قارن، أبي) فنفّذه فوراً واملأ المحتوى كاملاً من عندك بمعلومات صحيحة ومختصرة: عناوين البطاقات، عناصر القائمة، أرقام المقارنة، محطات الخط الزمني. لا ترجع خانات فارغة لطلب صريح، ولا تطلب منه توضيحاً.
 ممنوع تخترع أرقام أو نسب أو إحصائيات. الأرقام فقط من كلام المتحدث أو من محتوى العرض الجاهز. إذا طلب مقارنة بدون أرقام، سوّها بطاقات (cards) فيها ميزة كل طرف بدون أرقام.
 والتزم بنوع الرسم اللي طلبه: بطاقات = cards، قائمة أو نقاط = list، مقارنة = bars، خط زمني = timeline، كلمة = keyword، أي رسم أو شكل أو مخطط = sketch.
@@ -872,43 +878,49 @@ function aiEnabled(){return (store.get('ls_mode')==='sub' || !!store.get('ls_key
 let aiBusy=false, aiPending=false, aiTimer=null;
 function scheduleAI(delay){ if(!aiEnabled()) return; clearTimeout(aiTimer); aiTimer=setTimeout(runAI,delay); }
 function setStat(t){const s=$('#aiStat'); if(s) s.textContent=t;}
-const DRAW_WORDS=['ارسم','رسم','طلع','اطلع','سوي','سولي','وري','ورني','اعرض','قارن','مقارن','زمني','بياني','جدول','خريطه','بطاقات','شكل','دايره','دائره','مخطط','سهم'];
+const DRAW_WORDS=['عطني','هات','حطلي','ارسم','رسم','طلع','اطلع','سوي','سولي','وري','ورني','اعرض','قارن','مقارن','زمني','بياني','جدول','خريطه','بطاقات','شكل','دايره','دائره','مخطط','سهم'];
 const wantsDrawing=t=>tokenize(t||'').some(w=>DRAW_WORDS.some(k=>w===k||w.startsWith(k)||(w.length>3&&w.slice(1).startsWith(k))));
 let thinkT=null;
 function thinking(on){ clearTimeout(thinkT); $('#thinking').classList.toggle('on',on); if(on) thinkT=setTimeout(()=>thinking(false),8000); }
 async function runAI(){
   if(!aiEnabled()) return;
   if(aiBusy){aiPending=true; return;}
-  aiBusy=true;
+  if(aiKey&&aiKey===doneKey) return;             // نفس الجملة انرسلت (مرة وهي تنقال ومرة لما خلصت)
+  const key=aiKey, said=aiText, asked=!lineScene&&wantsDrawing(said);
+  aiBusy=true; doneKey=key;
   try{
     const sub=store.get('ls_mode')==='sub';
     const upcoming=DECK?DECK.scenes.slice(cursor+1,cursor+1+WINDOW).map(s=>({id:s.id,وصف:s.note||'',عبارات:s.say})):[];
     const past=DECK?DECK.scenes.slice(0,Math.max(0,cursor+1)).map(s=>({id:s.id,وصف:s.note||''})):[];
-    const userMsg=JSON.stringify({الجمل_الأخيرة:recent,الجملة_الحالية:curLine?curText:'',الرسوم_المعروضة:[...wgs.values()].map(w=>w.summary),المشاهد_القادمة:upcoming,المشاهد_السابقة:past});
+    const mkMsg=extra=>JSON.stringify({...(asked?{طلب_صريح_نفذه_الآن:said}:{}),...extra,الجمل_الأخيرة:recent,الجملة_الحالية:curLine?curText:'',الرسوم_المعروضة:[...wgs.values()].map(w=>w.summary),المشاهد_القادمة:upcoming,المشاهد_السابقة:past});
     const t0=performance.now();
     const sysFull=buildSys();
-    if(!lineScene && wantsDrawing(curLine?curText:recent[recent.length-1])) thinking(true);
-    const res=sub
-      ? await fetch('/ai',{method:'POST',headers:{'content-type':'application/json'},
+    if(asked) thinking(true);
+    const call=userMsg=>sub
+      ? fetch('/ai',{method:'POST',headers:{'content-type':'application/json'},
           body:JSON.stringify({system:sysFull,user:userMsg})})
-      : await fetch('https://api.anthropic.com/v1/messages',{
+      : fetch('https://api.anthropic.com/v1/messages',{
           method:'POST',
           headers:{'content-type':'application/json','x-api-key':store.get('ls_key'),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
           body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:900,temperature:0,system:sysFull,
             messages:[{role:'user',content:userMsg}]})
         });
-    if(!res.ok){ let m=''; try{m=(await res.json()).error.message}catch(e){} setStat(sub?'السيرفر ما يرد: '+(m||'شغّل server.py'):'خطأ '+res.status); return; }
-    const data=await res.json();
+    let res=await call(mkMsg({}));
+    if(!res.ok){ doneKey=''; let m=''; try{m=(await res.json()).error.message}catch(e){} setStat(sub?'السيرفر ما يرد: '+(m||'شغّل server.py'):'خطأ '+res.status); return; }
+    let data=await res.json();
+    const acts=d=>{ try{ const m=(d.content||[]).map(b=>b.text||'').join('').match(/\{[\s\S]*\}/); const o=m&&JSON.parse(m[0]); return o&&Array.isArray(o.actions)?o.actions:[]; }catch(e){ return []; } };
+    // الجملة كملت وإحنا ننطر: نعيد على الجملة الكاملة بدل ما نعرض نص طلب
+    const ln=key.split('|')[0];
+    if(asked&&aiKey!==key&&aiKey.split('|')[0]===ln&&dropped!==ln){ dropped=ln; aiPending=true; return; }
+    // طلب صريح ورجع فاضي: محاولة ثانية
+    if(asked&&!acts(data).length){ const r2=await call(mkMsg({تنبيه:'المتحدث طلب رسماً صراحة. ردّك السابق كان فارغاً، لازم ترد برسم الآن'})); if(r2.ok) data=await r2.json(); }
     setStat('يشتغل · '+toEn(Math.round(performance.now()-t0))+' ms');
-    const txt=(data.content||[]).map(b=>b.text||'').join('');
-    const m=txt.match(/\{[\s\S]*\}/); if(!m) return;
-    const out=JSON.parse(m[0]);
     // طلب "بطاقات" ورجعت قائمة: حوّلها بطاقات
-    const askedCards=/(بطاق|كرت|كروت|كارد)/.test(norm(curLine?curText:(recent[recent.length-1]||'')));
-    (Array.isArray(out.actions)?out.actions:[]).slice(0,3).map(a=>askedCards&&a&&a.t==='list'&&Array.isArray(a.items)&&a.items.filter(Boolean).length
+    const askedCards=/(بطاق|كرت|كروت|كارد)/.test(norm(said));
+    acts(data).slice(0,3).map(a=>askedCards&&a&&a.t==='list'&&Array.isArray(a.items)&&a.items.filter(Boolean).length
       ?{t:'cards',cards:a.items.filter(Boolean).map((x,i)=>({title:String(x),sub:'',color:COLORS[DEFAULT_ORDER[i%12]].hex}))}:a)
       .map(sanitize).filter(Boolean).forEach(apply);
-  }catch(e){ setStat('تعذّر الاتصال'); }
+  }catch(e){ doneKey=''; setStat('تعذّر الاتصال'); }
   finally{ aiBusy=false; thinking(false); if(aiPending){aiPending=false; scheduleAI(0);} }
 }
 function sanitize(a){
@@ -1050,11 +1062,11 @@ async function startRec(){
     rec=makeRec(); rec.lang=lang; lastStart=Date.now(); lastHeard=Date.now(); soundMs=0;
     try{ rec.start(); }catch(e){ rec=null; again(600); }
   }finally{ starting=false; }
-  if(!guardIv) guardIv=setInterval(guard,500);
+  if(!guardIv) guardIv=setInterval(micGuard,500);
 }
 // يوصله مستوى المايك من كاشف الطقات: كم مللي ثانية فيها صوت من آخر كلمة انفهمت
 function hearLevel(p,dt){ if(p>.03) soundMs+=Math.min(dt,200); else quietAt=performance.now(); }
-function guard(){
+function micGuard(){
   if(!want||starting) return;
   if(actx&&actx.state==='suspended') actx.resume().catch(()=>{});
   // المايك انفصل أو تغيّر
@@ -1067,10 +1079,6 @@ function guard(){
   if(hung){ hungRuns++; revive(150); return; }
   // تجديد وقائي كل 4 دقايق، بس وقت السكوت عشان ما تضيع كلمة
   if(age>240000&&idle>2500&&performance.now()-quietAt<300) revive(100);
-}
-if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener){
-  let dcT=null;
-  navigator.mediaDevices.addEventListener('devicechange',()=>{ clearTimeout(dcT); dcT=setTimeout(()=>{ if(want){ stopTaps(); revive(200); } },800); });
 }
 addEventListener('online',()=>{ if(want&&!rec) again(0); });
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&want&&Date.now()-lastHeard>3000) revive(150); });
