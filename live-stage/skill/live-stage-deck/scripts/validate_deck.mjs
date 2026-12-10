@@ -99,6 +99,7 @@ deck.scenes.forEach((sc, i) => {
     // التعرف على الكلام بالعربي يكتب الأسماء الإنقليزية بالعربي غالباً (iPhone → ايفون)
     if (/[a-z]/i.test(p) && !(sc.say || []).some((q) => q !== p && !/[a-z]/i.test(q))) warn(`${n}: "${p}" فيها حروف إنقليزية. ضيف معها صيغة عربية (مثل "ايفون") لأن التعرف على الكلام غالباً يكتبها بالعربي`);
   });
+  [].concat(sc.cam || []).forEach((c) => { if (!['mirror', 'anatomy', 'crowd', 'particles', 'ar'].includes(c)) err(`${n}: قيمة "cam" مو معروفة "${c}"`); });
   const shows = Array.isArray(sc.show) ? sc.show : [sc.show];
   shows.forEach((sh) => checkShow(i, sh));
   if (shows.some((sh) => sh && NEEDS_SOURCE.has(sh.t)) && !str(sc.source)) warn(`${n}: فيه أرقام بدون "source". تأكد إن الرقم من المستخدم أو من مصدر موثوق`);

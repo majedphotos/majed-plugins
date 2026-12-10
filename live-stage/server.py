@@ -15,7 +15,8 @@ PUBLIC = {"/": "live-stage.html", "/live-stage.html": "live-stage.html",
           "/deck.json": "deck.json", "/vote": "vote.html", "/vote.html": "vote.html"}
 TYPES = {".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
          ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
-         ".svg": "image/svg+xml", ".gif": "image/gif", ".mp4": "video/mp4"}
+         ".svg": "image/svg+xml", ".gif": "image/gif", ".mp4": "video/mp4",
+         ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".wasm": "application/wasm"}
 
 
 def lan_ip():
