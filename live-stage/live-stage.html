@@ -201,6 +201,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);overflow:hidd
 .panel{display:none;flex-basis:100%;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;background:#fff;padding:10px;border:1px solid var(--line);border-radius:16px}
 .panel.open{display:flex}
 .panel small{color:var(--mute);flex-basis:100%}
+#micSel{font:inherit;font-size:14px;padding:8px 10px;border-radius:999px;border:1px solid var(--line);background:#fff;color:#14141a;max-width:200px}
 .hide-ui .dock,.hide-ui .badge{display:none}
 @media (prefers-reduced-motion:reduce){.wg,.card,.w,.tli{animation-duration:.01s}}
 </style>
@@ -226,6 +227,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);overflow:hidd
 
 <div class="dock" id="dock">
   <button id="micBtn" type="button">ابدأ الاستماع</button>
+  <select id="micSel" title="المايك" hidden></select>
   <button id="visBtn" type="button">إيقاف الرسوم</button>
   <button id="clearBtn" type="button">مسح الرسوم</button>
   <button id="fsBtn" type="button">ملء الشاشة</button>
@@ -1054,16 +1056,42 @@ function setListening(on){
 }
 let primed=false, lastStart=0, lastErr='';
 function micMsg(t){const b=$('#micMsg'); b.textContent=t; b.hidden=!t;}
+// أي مايك نسمع منه: اللي اختاره المتحدث، وإلا المايك الخارجي المشبوك (يو إس بي أو بلوتوث)، وإلا مايك الجهاز
+let micId='', micName='', srStream=null, noTrack=false;
+const isExternal=l=>/\([0-9a-f]{4}:[0-9a-f]{4}\)|\(bluetooth\)|osmo|dji|rode|wireless|shure|hollyland/i.test(l)&&!/virtual|recorder|speaker/i.test(l);
+async function pickMic(){
+  let list=[];
+  try{ list=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.deviceId&&!['default','communications'].includes(d.deviceId)); }catch(e){}
+  const saved=store.get('ls_mic');
+  const m=list.find(d=>d.label&&d.label===saved)||(saved?null:list.find(d=>isExternal(d.label)))||null;
+  const sel=$('#micSel'); sel.replaceChildren(new Option('المايك: تلقائي',''));
+  list.forEach(d=>sel.append(new Option(d.label||'مايك',d.label)));
+  sel.value=saved&&list.some(d=>d.label===saved)?saved:''; sel.hidden=list.length<2;
+  return {id:m?m.deviceId:'',name:m?m.label:''};
+}
 async function primeMic(){
   if(primed||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return true;
+  const raw={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
   try{
+    let t=null, m=await pickMic();
+    // الأسماء ما تبان إلا بعد الإذن، فأول مرة نطلبه وبعدها نختار
+    if(!m.id&&!(await navigator.mediaDevices.enumerateDevices()).some(d=>d.kind==='audioinput'&&d.label)){ t=await navigator.mediaDevices.getUserMedia({audio:raw}); m=await pickMic(); }
+    if(t&&m.id){ t.getTracks().forEach(x=>x.stop()); t=null; }
+    const on=c=>m.id?{...c,deviceId:{exact:m.id}}:c;
     // بدون تنقية الصوت عشان الطقة تبان حادة زي ما هي
-    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-    primed=true;
-    if(tapOn) startTaps(s); else s.getTracks().forEach(t=>t.stop());
+    const st=t||await navigator.mediaDevices.getUserMedia({audio:on(raw)});
+    if(srStream){ srStream.getTracks().forEach(x=>x.stop()); srStream=null; }
+    // للفهم: صوت منقّى من نفس المايك. بس لو مو مايك الجهاز الأساسي
+    if(m.id) srStream=await navigator.mediaDevices.getUserMedia({audio:on({echoCancellation:false,noiseSuppression:true,autoGainControl:true})}).catch(()=>null);
+    if(m.id!==micId) noTrack=false;
+    primed=true; micId=m.id; micName=m.name;
+    startTaps(st);
     return true;
   }
-  catch(e){ want=false; setListening(false); micMsg('المايك محجوب ('+(e.name||'خطأ')+'). اسمح بالمايك من إعدادات الموقع في كروم، أو من إعدادات ماك لخصوصية المايك.'); return false; }
+  catch(e){
+    if(store.get('ls_mic')&&/NotFound|Overconstrained/.test(e.name||'')){ store.set('ls_mic',''); return primeMic(); }
+    want=false; setListening(false); micMsg('المايك محجوب ('+(e.name||'خطأ')+'). اسمح بالمايك من إعدادات الموقع في كروم، أو من إعدادات ماك لخصوصية المايك.'); return false;
+  }
 }
 // الحارس: كروم أحياناً يوقف يسمع بصمت (بدون خطأ ولا إشعار)، فنراقبه ونشغّله من جديد بدون ريفرش
 let recT=null, starting=false, lastHeard=0, soundMs=0, quietAt=0, retries=0, hungRuns=0, guardIv=null;
@@ -1115,7 +1143,8 @@ async function startRec(){
     if(!(await primeMic())||!want) return;
     clearTimeout(recT); killRec();               // جلسة جديدة كل مرة: القديمة ممكن تكون معلّقة
     rec=makeRec(); rec.lang=lang; lastStart=Date.now(); lastHeard=Date.now(); soundMs=0;
-    try{ rec.start(); }catch(e){ rec=null; again(600); }
+    const tr=!noTrack&&srStream&&srStream.getAudioTracks()[0];
+    try{ if(tr&&tr.readyState==='live'){ try{ rec.start(tr); }catch(e){ noTrack=true; rec.start(); } } else rec.start(); }catch(e){ rec=null; again(600); }
   }finally{ starting=false; }
   if(!guardIv) guardIv=setInterval(micGuard,500);
 }
@@ -1131,9 +1160,14 @@ function micGuard(){
   const idle=Date.now()-lastHeard, age=Date.now()-lastStart;
   const waitS=Math.min(30000,7000+hungRuns*6000);
   const hung=(idle>waitS&&soundMs>2500)||idle>Math.max(20000,waitS);
-  if(hung){ hungRuns++; revive(150); return; }
+  if(hung){ hungRuns++; if(hungRuns>=2&&srStream&&!noTrack&&soundMs>2500) noTrack=true; revive(150); return; }
   // تجديد وقائي كل 4 دقايق، بس وقت السكوت عشان ما تضيع كلمة
   if(age>240000&&idle>2500&&performance.now()-quietAt<300) revive(100);
+}
+// شبكت مايك أو فصلته: نبدّل بس إذا المايك اللي المفروض نسمع منه تغيّر فعلاً
+if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener){
+  let dcT=null;
+  navigator.mediaDevices.addEventListener('devicechange',()=>{ clearTimeout(dcT); dcT=setTimeout(async()=>{ const m=await pickMic(); if(want&&m.id!==micId){ stopTaps(); revive(200); } },1200); });
 }
 addEventListener('online',()=>{ if(want&&!rec) again(0); });
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&want&&Date.now()-lastHeard>3000) revive(150); });
@@ -1177,7 +1211,7 @@ function watchTaps(src){
     an.getFloatTimeDomainData(buf);
     let p=0; for(let i=0;i<buf.length;i++){const a=Math.abs(buf[i]); if(a>p) p=a;}
     const now=performance.now(); if(p>mx) mx=p; hearLevel(p,now-pt); pt=now;
-    if(det.feed(p,now)){ lastTapLvl=mx; onDoubleTap(); }
+    if(tapOn&&det.feed(p,now)){ lastTapLvl=mx; onDoubleTap(); }
     // عدّاد للمعايرة: أعلى صوت آخر ثانية، والحد اللي لازم الطقة تتعداه
     if(now-lastShow>1000){ if(lvl.offsetParent) lvl.textContent=(tapStream&&tapStream.getAudioTracks()[0]?tapStream.getAudioTracks()[0].label+' · ':'')+'الصوت '+toEn(mx*100)+' · الحد '+toEn(TAP.min*100)+(lastTapLvl?' · آخر مسح '+toEn(lastTapLvl*100):''); mx=0; lastShow=now; }
   },10);
@@ -1192,6 +1226,7 @@ function startTaps(stream){
 function stopTaps(){
   clearInterval(tapIv); tapIv=null;
   if(tapStream){ tapStream.getTracks().forEach(t=>t.stop()); tapStream=null; }
+  if(srStream){ srStream.getTracks().forEach(t=>t.stop()); srStream=null; }
   primed=false;
 }
 function onDoubleTap(){
@@ -1214,7 +1249,8 @@ $('#aiOn').checked=store.get('ls_ai')==='1';
 $('#ctxIn').value=store.get('ls_ctx');
 $('#tapOn').checked=tapOn;
 $('#tapSens').value=store.get('ls_taps')||5;
-$('#tapOn').onchange=e=>{ tapOn=e.target.checked; store.set('ls_tap',tapOn?'1':'0'); if(!tapOn) stopTaps(); else if(want){ primed=false; primeMic(); } };
+$('#tapOn').onchange=e=>{ tapOn=e.target.checked; store.set('ls_tap',tapOn?'1':'0'); };
+$('#micSel').onchange=e=>{ store.set('ls_mic',e.target.value); hungRuns=0; noTrack=false; if(want){ stopTaps(); revive(150); } };
 $('#tapSens').oninput=e=>{ store.set('ls_taps',e.target.value); TAP.min=sensToMin(e.target.value); };
 $('#modeIn').value=store.get('ls_mode')||'key';
 $('#modeIn').onchange=e=>{store.set('ls_mode',e.target.value); setStat(''); updPill();};
