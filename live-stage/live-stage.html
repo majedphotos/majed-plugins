@@ -985,7 +985,7 @@ function setListening(on){
   if(on){ $('#hero').classList.add('gone'); fadeT=setTimeout(()=>$('#dock').classList.add('fade'),5000); }
   else { $('#dock').classList.remove('fade'); if(!capEl.children.length && !wgs.size) $('#hero').classList.remove('gone'); }
 }
-let primed=false, lastStart=0, quick=0, lastErr='';
+let primed=false, lastStart=0, lastErr='';
 function micMsg(t){const b=$('#micMsg'); b.textContent=t; b.hidden=!t;}
 async function primeMic(){
   if(primed||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return true;
@@ -998,10 +998,16 @@ async function primeMic(){
   }
   catch(e){ want=false; setListening(false); micMsg('المايك محجوب ('+(e.name||'خطأ')+'). اسمح بالمايك من إعدادات الموقع في كروم، أو من إعدادات ماك لخصوصية المايك.'); return false; }
 }
+// الحارس: كروم أحياناً يوقف يسمع بصمت (بدون خطأ ولا إشعار)، فنراقبه ونشغّله من جديد بدون ريفرش
+let recT=null, starting=false, lastHeard=0, soundMs=0, quietAt=0, retries=0, hungRuns=0, guardIv=null;
+function killRec(){ const r=rec; rec=null; if(r){ r.onstart=r.onresult=r.onerror=r.onend=null; try{r.abort();}catch(e){} } }
+function again(ms){ clearTimeout(recT); recT=setTimeout(startRec,ms); }
+function revive(ms){ killRec(); if(want) again(ms||250); }
 function makeRec(){
   const r=new SR(); r.continuous=true; r.interimResults=true;
-  r.onstart=()=>{ setListening(true); micMsg(''); };
+  r.onstart=()=>{ if(r!==rec) return; setListening(true); micMsg(''); };
   r.onresult=e=>{
+    lastHeard=Date.now(); soundMs=0; retries=0; hungRuns=0;
     let interim='';
     for(let i=e.resultIndex;i<e.results.length;i++){
       const x=e.results[i], tx=x[0].transcript.trim();
@@ -1010,29 +1016,67 @@ function makeRec(){
     if(interim.trim()) handleText(interim.trim(),false);
   };
   r.onerror=e=>{
+    if(r!==rec) return;
     lastErr=e.error;
     if(e.error==='language-not-supported' && lang!=='ar-SA'){lang='ar-SA';return;}
-    if(e.error==='not-allowed'||e.error==='service-not-allowed'){want=false; setListening(false); micMsg('الإذن مرفوض ('+e.error+'). اسمح بالمايك لهذا الموقع.');}
+    if(e.error==='not-allowed'||e.error==='service-not-allowed') denied(e.error);
   };
   r.onend=()=>{
+    if(r!==rec) return;
+    rec=null;
     if(!want){ setListening(false); return; }
-    quick=(Date.now()-lastStart<1500)?quick+1:0;
-    if(quick>=4){ want=false; setListening(false); micMsg('الاستماع يسكر فوراً'+(lastErr?' (السبب: '+lastErr+')':'')+'. صوّر لي هذي الرسالة.'); return; }
-    setTimeout(startRec,quick?600*quick:200);
+    // لو سكّر بسرعة (نت ضعيف مثلاً) ننطر أكثر كل مرة، بس ما نستسلم
+    if(Date.now()-lastStart<1500) retries++; else retries=0;
+    if(retries>=4) micMsg('أحاول أرجّع المايك…'+(lastErr==='network'?' تأكد من النت.':''));
+    again(Math.min(4000,200+retries*500));
   };
   return r;
 }
+// المنع مرات يكون عابر. لو الإذن مسموح نحاول من جديد، ولو مرفوض فعلاً نقول له
+async function denied(err){
+  let st='denied';
+  try{ st=(await navigator.permissions.query({name:'microphone'})).state; }catch(e){}
+  if(st==='granted'&&retries<8) return;
+  want=false; killRec(); clearTimeout(recT); setListening(false); stopTaps();
+  micMsg('الإذن مرفوض ('+err+'). اسمح بالمايك لهذا الموقع.');
+}
 async function startRec(){
   if(!SR){ want=false; micMsg('هذا المتصفح لا يدعم الاستماع. افتح الصفحة من كروم.'); return; }
-  if(!(await primeMic())) return;
-  if(!want) return;
-  if(!rec) rec=makeRec();
-  rec.lang=lang; lastStart=Date.now();
-  try{rec.start();}catch(e){}
+  if(starting) return;
+  starting=true;
+  try{
+    if(!(await primeMic())||!want) return;
+    clearTimeout(recT); killRec();               // جلسة جديدة كل مرة: القديمة ممكن تكون معلّقة
+    rec=makeRec(); rec.lang=lang; lastStart=Date.now(); lastHeard=Date.now(); soundMs=0;
+    try{ rec.start(); }catch(e){ rec=null; again(600); }
+  }finally{ starting=false; }
+  if(!guardIv) guardIv=setInterval(guard,500);
 }
+// يوصله مستوى المايك من كاشف الطقات: كم مللي ثانية فيها صوت من آخر كلمة انفهمت
+function hearLevel(p,dt){ if(p>.03) soundMs+=Math.min(dt,200); else quietAt=performance.now(); }
+function guard(){
+  if(!want||starting) return;
+  if(actx&&actx.state==='suspended') actx.resume().catch(()=>{});
+  // المايك انفصل أو تغيّر
+  const tr=tapStream&&tapStream.getAudioTracks()[0];
+  if(tr&&tr.readyState==='ended'){ stopTaps(); revive(300); return; }
+  if(!rec){ if(Date.now()-lastStart>6000) again(0); return; }
+  const idle=Date.now()-lastHeard, age=Date.now()-lastStart;
+  const waitS=Math.min(30000,7000+hungRuns*6000);
+  const hung=(idle>waitS&&soundMs>2500)||idle>Math.max(20000,waitS);
+  if(hung){ hungRuns++; revive(150); return; }
+  // تجديد وقائي كل 4 دقايق، بس وقت السكوت عشان ما تضيع كلمة
+  if(age>240000&&idle>2500&&performance.now()-quietAt<300) revive(100);
+}
+if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener){
+  let dcT=null;
+  navigator.mediaDevices.addEventListener('devicechange',()=>{ clearTimeout(dcT); dcT=setTimeout(()=>{ if(want){ stopTaps(); revive(200); } },800); });
+}
+addEventListener('online',()=>{ if(want&&!rec) again(0); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&want&&Date.now()-lastHeard>3000) revive(150); });
 $('#micBtn').onclick=()=>{
-  want=!want; quick=0; micMsg('');
-  if(want) startRec(); else {try{rec&&rec.stop();}catch(e){} setListening(false); stopTaps();}
+  want=!want; retries=0; hungRuns=0; micMsg('');
+  if(want) startRec(); else {clearTimeout(recT); killRec(); setListening(false); stopTaps();}
 };
 
 /* ---------- طقتين على المايك = مسح الشاشة ---------- */
@@ -1064,12 +1108,12 @@ TAP.min=sensToMin(store.get('ls_taps')||5);
 function watchTaps(src){
   const an=actx.createAnalyser(); an.fftSize=512; src.connect(an);
   const buf=new Float32Array(an.fftSize), det=makeTapDetector(TAP), lvl=$('#tapLvl');
-  let mx=0, lastShow=0, lastTapLvl=0;
+  let mx=0, lastShow=0, lastTapLvl=0, pt=performance.now();
   clearInterval(tapIv);
   tapIv=setInterval(()=>{
     an.getFloatTimeDomainData(buf);
     let p=0; for(let i=0;i<buf.length;i++){const a=Math.abs(buf[i]); if(a>p) p=a;}
-    const now=performance.now(); if(p>mx) mx=p;
+    const now=performance.now(); if(p>mx) mx=p; hearLevel(p,now-pt); pt=now;
     if(det.feed(p,now)){ lastTapLvl=mx; onDoubleTap(); }
     // عدّاد للمعايرة: أعلى صوت آخر ثانية، والحد اللي لازم الطقة تتعداه
     if(now-lastShow>1000){ if(lvl.offsetParent) lvl.textContent='الصوت '+toEn(mx*100)+' · الحد '+toEn(TAP.min*100)+(lastTapLvl?' · آخر مسح '+toEn(lastTapLvl*100):''); mx=0; lastShow=now; }
