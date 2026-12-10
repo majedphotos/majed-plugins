@@ -9,6 +9,7 @@
 | [`majed-script`](script) | سكلين: السكربت الإيقاعي للريلز (هوك، ورتم، ووضع «يابنق») بلهجتك، وستوري بورد يحوّل أي سكربت للقطات برسمة سكتش لكل لقطة. |
 | [`majed-trips`](trips) | مرتب الرحلات: يرتب صور رحلتك من تطبيق الصور بالماك حسب المدينة والفعالية، بشاشة متحركة وألبومات تطلع بالآيفون. |
 | [`majed-live-stage`](live-stage) | السبورة اللايف (وايت بورد): عرض يمشي بصوتك وحركة إيدك بالكاميرا، وهايكو يرسم وأنت تتكلم، وتصويت الجمهور بالباركود أو بالتلويح، وأفكار جاهزة للمعلمين. |
+| [`majed-xray-mirror`](xray) | مراية الأشعة: ارفع إيدك جدام الكاميرا وشوف العظام والعضلات والأوتار والأوعية، وتبدّل بينها بصوتك. |
 
 ## التثبيت
 
@@ -34,6 +35,7 @@ claude plugin marketplace add majedphotos/majed-plugins
 claude plugin install content-engine-v5@majed-plugins
 claude plugin install majed-video@majed-plugins
 claude plugin install majed-live-stage@majed-plugins
+claude plugin install majed-xray-mirror@majed-plugins
 claude plugin install majed-script@majed-plugins
 claude plugin install majed-trips@majed-plugins
 ```
