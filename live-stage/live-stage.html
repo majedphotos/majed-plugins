@@ -473,7 +473,8 @@ function drop(key,instant){
   if(instant) w.el.remove(); else {w.el.classList.add('out'); setTimeout(()=>w.el.remove(),300);}
   if(!wgs.size) setTimeout(()=>{ if(!wgs.size) stage.classList.remove('has-w'); },320);
 }
-function clearAll(){ [...wgs.keys()].forEach(k=>drop(k)); recent=[]; }
+let epoch=0;   // يزيد مع كل مسح، فأي رد متأخر من قبل المسح ينرمي
+function clearAll(){ epoch++; aiPending=false; clearTimeout(aiTimer); doneKey=aiKey; thinking(false); [...wgs.keys()].forEach(k=>drop(k,true)); recent=[]; }
 
 /* ---------- بناء القوالب ---------- */
 function buildCounter(a){
@@ -828,12 +829,25 @@ function renderWords(line,text){
   for(let i=spans.length-1;i>=words.length;i--) spans[i].remove();
 }
 const joinYears=t=>t.replace(/(^|\s)(19|20)\s(\d{2})(?=\s|$|[،.؟?!])/g,'$1$2$3');
+// "امسح" / "امسح كل شيء" / "شيل البطاقات": تنفذ فوراً بدون ما تنطر هايكو
+const CLEAR_V=/^(و|ف)?(امسح|مسح|امسحي|امسحه|امسحهم|نظف|شيل|شيلهم|شيلها|احذف)$/;
+const CLEAR_O=/^(ال)?(كل|كله|كلهم|كلشي|شي|شيء|شاشه|بطاقات|بطاقه|رسوم|رسم|رسمه|كروت|قائمه|لي|لو|سمحت|خلاص|طيب|الحين|حين|زين|اوكي|يلا)$/;
+function isClear(text,isFinal){
+  const w=norm(text).split(/\s+/).filter(Boolean); if(!w.length||w.length>6) return false;
+  if(!w.some(x=>CLEAR_V.test(x))||!w.every(x=>CLEAR_V.test(x)||CLEAR_O.test(x))) return false;
+  return isFinal||w.some(x=>/^(ال)?(كل|كله|كلهم|كلشي|شاشه|بطاقات|رسوم)$/.test(x));
+}
 let lineNo=0, aiKey='', aiText='', doneKey='', dropped='';
 function handleText(text,isFinal){
   if(!text) return;
   text=joinYears(text);
   curText=text;
   renderWords(ensureLine(),text);
+  if(isClear(text,isFinal)){
+    aiKey=lineNo+'|'+norm(text); clearAll();
+    if(isFinal){ lineNo++; curLine=null; lineApplied.clear(); lineScene=false; }
+    return;
+  }
   if(visualsOn){
     // جملة وحدة ممكن تمر على أكثر من مشهد (مثلاً "200 ألف مشاهدة... عطنا الطريقة")، فنكمل المطابقة بعد كل مشهد
     for(let k=0,si;k<3&&(si=matchScene(text))>=0;k++) fireScene(si);
@@ -856,7 +870,7 @@ function handleText(text,isFinal){
   } else {
     aiKey=lineNo+'|'+norm(text); aiText=text;
     // ننطر الجملة تكمل: "اعرض لي خمس" لحالها تطلّع رسمة غلط وتأخر الطلب الصحيح
-    scheduleAI(wantsDrawing(text)?900:1200);
+    scheduleAI(wantsDrawing(text)?1400:1200);
   }
 }
 
@@ -868,7 +882,7 @@ const store={
 const SYS=`أنت مخرج شاشة عرض حي. {{SPEAKER}} يتكلم بلهجة {{DIALECT}} أمام جمهور، وكلامه يطلع مكتوباً تلقائياً. مهمتك الوحيدة اختيار رسوم متحركة تطلع فوق الكلام.
 تصلك آخر جمل منطوقة، والرسوم المعروضة حالياً، ومحتوى العرض الجاهز إن وُجد. ردّ بـ JSON فقط بهذا الشكل: {"actions":[...]}.
 لا تكرر رسماً معروضاً أصلاً، إلا إذا وصلك "طلب_صريح_نفذه_الآن": هذا ينفّذ دائماً حتى لو يشبه المعروض، وممنوع ترد عليه بقائمة فارغة إلا لو كان مو طلب رسم أبداً. الكلام العادي بدون ما يستحق رسماً يعني قائمة فارغة.
-أهم قاعدة: إذا طلب منك المتحدث شيئاً صراحة (طلّع، ارسم، سوّ، وريهم، اعرض، قارن، أبي) فنفّذه فوراً واملأ المحتوى كاملاً من عندك بمعلومات صحيحة ومختصرة: عناوين البطاقات، عناصر القائمة، أرقام المقارنة، محطات الخط الزمني. لا ترجع خانات فارغة لطلب صريح، ولا تطلب منه توضيحاً.
+أهم قاعدة: إذا طلب منك المتحدث شيئاً صراحة (طلّع، ارسم، سوّ، وريهم، اعرض، قارن، أبي) فنفّذه فوراً واملأ المحتوى كاملاً من عندك بأسماء حقيقية (ممنوع "كاميرا ١" و"أداة ٢") بمعلومات صحيحة ومختصرة: عناوين البطاقات، عناصر القائمة، أرقام المقارنة، محطات الخط الزمني. لا ترجع خانات فارغة لطلب صريح، ولا تطلب منه توضيحاً.
 ممنوع تخترع أرقام أو نسب أو إحصائيات. الأرقام فقط من كلام المتحدث أو من محتوى العرض الجاهز. إذا طلب مقارنة بدون أرقام، سوّها بطاقات (cards) فيها ميزة كل طرف بدون أرقام.
 والتزم بنوع الرسم اللي طلبه: بطاقات = cards، قائمة أو نقاط = list، مقارنة = bars، خط زمني = timeline، كلمة = keyword، أي رسم أو شكل أو مخطط = sketch.
 الخانات الفارغة "" في القائمة فقط لما المتحدث نفسه يعدّد ("في ثلاث أسباب...") بدون ما يطلب منك تكتبها.
@@ -919,7 +933,7 @@ async function runAI(){
   if(!aiEnabled()) return;
   if(aiBusy){aiPending=true; return;}
   if(aiKey&&aiKey===doneKey) return;             // نفس الجملة انرسلت (مرة وهي تنقال ومرة لما خلصت)
-  const key=aiKey, said=aiText, asked=!lineScene&&wantsDrawing(said);
+  const key=aiKey, ep=epoch, said=aiText, asked=!lineScene&&wantsDrawing(said);
   aiBusy=true; doneKey=key;
   try{
     const sub=store.get('ls_mode')==='sub';
@@ -950,6 +964,9 @@ async function runAI(){
     setStat('يشتغل · '+toEn(Math.round(performance.now()-t0))+' ms');
     // طلب "بطاقات" ورجعت قائمة: حوّلها بطاقات
     const askedCards=/(بطاق|كرت|كروت|كارد)/.test(norm(said));
+    // انمسحت الشاشة أو جاك طلب أحدث وإحنا ننطر: هالرد صار قديم
+    if(ep!==epoch) return;
+    if(aiKey!==key&&aiKey.split('|')[0]!==ln&&wantsDrawing(aiText)){ aiPending=true; return; }
     const todo=acts(data).slice(0,3).map(a=>askedCards&&a&&a.t==='list'&&Array.isArray(a.items)&&a.items.filter(Boolean).length
       ?{t:'cards',cards:a.items.filter(Boolean).map((x,i)=>({title:String(x),sub:'',color:COLORS[DEFAULT_ORDER[i%12]].hex})),ranked:a.ranked}:a)
       .map(sanitize).filter(Boolean);
@@ -1127,7 +1144,7 @@ $('#micBtn').onclick=()=>{
 
 /* ---------- طقتين على المايك = مسح الشاشة ---------- */
 // الطقة: صوت عالي جداً وقصير (أقل من ~130ms) فوق مستوى الهدوء. الكلام أطول من كذا فما يحسب.
-const TAP={min:.45,ratio:4,maxDur:130,minGap:90,maxGap:650,cool:1500,drop:.2};
+const TAP={min:.45,ratio:4,maxDur:150,minGap:80,maxGap:700,cool:900,drop:.3};
 function makeTapDetector(o){
   let floor=.01, inHit=false, hitStart=0, peak=0, lastTap=-1e9, coolUntil=0;
   return {feed(p,t){
@@ -1138,7 +1155,7 @@ function makeTapDetector(o){
       return false;
     }
     if(p>peak) peak=p;
-    if(p>peak*o.drop){                        // ما رجع للهدوء للحين
+    if(p>Math.max(peak*o.drop,floor*2.5)){                        // ما رجع للهدوء للحين
       if(t-hitStart>o.maxDur){ inHit=false; lastTap=-1e9; }   // صوت ممتد = كلام، مو طقة
       return false;
     }
@@ -1149,7 +1166,7 @@ function makeTapDetector(o){
   }};
 }
 let tapOn=store.get('ls_tap')!=='0', actx=null, tapIv=null, tapStream=null;
-const sensToMin=v=>.75-Number(v)*.06;          // ١ = لازم طقة قوية جداً، ١٠ = طقة خفيفة تكفي
+const sensToMin=v=>.62-Number(v)*.06;          // ١ = لازم طقة قوية جداً، ١٠ = طقة خفيفة تكفي
 TAP.min=sensToMin(store.get('ls_taps')||5);
 function watchTaps(src){
   const an=actx.createAnalyser(); an.fftSize=512; src.connect(an);
@@ -1162,7 +1179,7 @@ function watchTaps(src){
     const now=performance.now(); if(p>mx) mx=p; hearLevel(p,now-pt); pt=now;
     if(det.feed(p,now)){ lastTapLvl=mx; onDoubleTap(); }
     // عدّاد للمعايرة: أعلى صوت آخر ثانية، والحد اللي لازم الطقة تتعداه
-    if(now-lastShow>1000){ if(lvl.offsetParent) lvl.textContent='الصوت '+toEn(mx*100)+' · الحد '+toEn(TAP.min*100)+(lastTapLvl?' · آخر مسح '+toEn(lastTapLvl*100):''); mx=0; lastShow=now; }
+    if(now-lastShow>1000){ if(lvl.offsetParent) lvl.textContent=(tapStream&&tapStream.getAudioTracks()[0]?tapStream.getAudioTracks()[0].label+' · ':'')+'الصوت '+toEn(mx*100)+' · الحد '+toEn(TAP.min*100)+(lastTapLvl?' · آخر مسح '+toEn(lastTapLvl*100):''); mx=0; lastShow=now; }
   },10);
 }
 function startTaps(stream){
@@ -1178,7 +1195,7 @@ function stopTaps(){
   primed=false;
 }
 function onDoubleTap(){
-  clearAll(); capEl.replaceChildren(); curLine=null; lineApplied.clear();
+  clearAll(); capEl.replaceChildren(); curLine=null; lineApplied.clear(); lineNo++;
   const d=$('#dot'); d.classList.add('tap'); setTimeout(()=>d.classList.remove('tap'),350);
 }
 
