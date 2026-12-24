@@ -1649,7 +1649,8 @@ LABELS = {
                before_vo='%(vo_word)s %(vo)s فويس أوفر: صوّرها بلا كلام، وسجّل صوتها بعد التصوير بمكان هادي والجوال قريب من فمك.',
                before_cam='%(cam_word)s %(cam)s قدام الكاميرا: تقول كلامها وأنت بالكادر.',
                before_all_cam='كل اللقطات قدام الكاميرا: تقول الكلام وأنت بالكادر، وما فيه فويس أوفر.',
-               before_all_vo='كل اللقطات فويس أوفر: صوّرها بلا كلام، وسجّل الصوت بعد التصوير بمكان هادي والجوال قريب من فمك.'),
+               before_all_vo='كل اللقطات فويس أوفر: صوّرها بلا كلام، وسجّل الصوت بعد التصوير بمكان هادي والجوال قريب من فمك.',
+               trans_head='↓ الانتقال للقطة %(n)02d: %(kind)s', trans_out='آخر هاللقطة', trans_in='أول اللقطة الجاية', trans_sound='الصوت'),
     'en': dict(board='Storyboard', script='Full script', for_shoot='to shoot',
                script_hint='Split by shot. Say each part in its shot, with a short pause between sentences.',
                shot='Shot', say='Say', direction='Direction', before='Before you shoot', about='about', sec='s', seconds='seconds',
@@ -1663,11 +1664,44 @@ LABELS = {
                before_vo='%(vo_word)s %(vo)s are voiceover: film them silent, then record the audio afterwards somewhere quiet with the phone close to your mouth.',
                before_cam='%(cam_word)s %(cam)s are on camera: say the lines while in frame.',
                before_all_cam='Every shot is on camera: say the lines while in frame. No voiceover.',
-               before_all_vo='Every shot is voiceover: film silent, then record the audio afterwards somewhere quiet.'),
+               before_all_vo='Every shot is voiceover: film silent, then record the audio afterwards somewhere quiet.',
+               trans_head='↓ Into shot %(n)02d: %(kind)s', trans_out='End of this shot', trans_in='Start of the next', trans_sound='Sound'),
 }
 RATIOS = {'9:16': (270, 480), '16:9': (480, 270), '1:1': (360, 360), '4:5': (320, 400), '3:4': (300, 400)}
 MODES = {'camera': 'camera', 'cam': 'camera', 'oncamera': 'camera',
          'voiceover': 'voiceover', 'vo': 'voiceover', 'voice': 'voiceover'}
+
+
+TRANSITIONS = {
+    'shape':  ('تطابق الشكل', 'Shape match'),
+    'motion': ('تطابق الحركة', 'Motion match'),
+    'sound':  ('تطابق الصوت', 'Sound match'),
+    'eyeline':('تطابق النظرة', 'Eyeline match'),
+    'cover':  ('انتقال بالتغطية', 'Cover wipe'),
+    'whip':   ('انتقال بالسحبة', 'Whip pan'),
+    'idea':   ('تطابق الفكرة', 'Idea match'),
+    'action': ('قص على الحركة', 'Cut on action'),
+    'jcut':   ('الصوت يسبق الصورة', 'J-cut'),
+    'lcut':   ('الصوت يكمّل بعد الصورة', 'L-cut'),
+    'smash':  ('قص صادم', 'Smash cut'),
+    'light':  ('تطابق الضوء', 'Light match'),
+    'focus':  ('انتقال بالفوكس', 'Focus pull'),
+}
+TRANS_ALIAS = {'match': 'shape', 'graphic': 'shape', 'matchcut': 'shape', 'movement': 'motion', 'audio': 'sound',
+               'look': 'eyeline', 'gaze': 'eyeline', 'wipe': 'cover', 'block': 'cover', 'whippan': 'whip', 'swish': 'whip',
+               'concept': 'idea', 'meaning': 'idea', 'cutonaction': 'action', 'j': 'jcut', 'l': 'lcut', 'flash': 'light', 'rack': 'focus'}
+
+
+def shot_transition(sh):
+    """الانتقال من هاللقطة للي بعدها — {'type','out','in','sound'} أو None. نوع غلط يرجع type=None."""
+    t = sh.get('transition')
+    if not t:
+        return None
+    if isinstance(t, str):
+        t = {'type': t}
+    k = re.sub(r'[\s_\-]', '', str(t.get('type') or '').lower())
+    k = TRANS_ALIAS.get(k, k)
+    return dict(t, type=k if k in TRANSITIONS else None, raw=t.get('type'))
 
 
 def shot_mode(sh):
@@ -1779,6 +1813,7 @@ def build(spec):
         times.append((t, t + dur)); t += dur
     total = t
     svgs = []; cards = []; maps = []; modes = []
+    ntrans = [0]
     for i, sh in enumerate(shots, 1):
         mode = shot_mode(sh); modes.append(mode)
         if mode is None:
@@ -1823,14 +1858,32 @@ def build(spec):
         if not dirs:
             issues.append('اللقطة %d: بلا «توجيه» — اكتب سطرين: وين يقعد/يوقف وشنو يسوي' % i)
         callout = '<div class="callout"><p>%s</p></div>' % escape(str(sh['callout'])) if sh.get('callout') else ''
+        tr = shot_transition(sh); trans = ''
+        if tr:
+            if i == len(shots):
+                issues.append('اللقطة %d: آخر لقطة وفيها «transition» — الانتقال يكون للقطة الجاية، شيله' % i)
+            elif not tr['type']:
+                issues.append('اللقطة %d: نوع الانتقال %r مو معروف — الأنواع: %s' % (i, tr['raw'], ' · '.join(TRANSITIONS)))
+            else:
+                if not (tr.get('out') and tr.get('in')):
+                    issues.append('اللقطة %d: الانتقال ناقصه «out» (شلون تخلص هاللقطة) أو «in» (شلون تبدأ اللي بعدها) — بدونهم المصوّر ما يعرف يطابق' % i)
+                kind = TRANSITIONS[tr['type']][0 if lang != 'en' else 1]
+                rows_ = ''.join('<li><b>%s:</b> %s</li>' % (L[k_], escape(str(tr[f_])))
+                                for k_, f_ in (('trans_out', 'out'), ('trans_in', 'in'), ('trans_sound', 'sound')) if tr.get(f_))
+                trans = '<div class="trans"><p class="th">%s</p><ul>%s</ul></div>' % (escape(L['trans_head'] % {'n': i + 1, 'kind': kind}), rows_)
+                ntrans[0] += 1
         badge = modenote = ''
         if mode:
             badge = '<span class="mode %s">%s</span>' % (mode, escape(L['mode_' + mode]))
             nkey = 'note_silent' if (mode == 'voiceover' and not txt.strip() and sh.get('say') is None) else 'note_' + mode
             modenote = '<div class="modenote %s"><p>%s</p></div>' % (mode, escape(L[nkey]))
         cards.append('<section class="card shot"><div class="shot-head"><span class="num">%02d</span>%s<h2>%s</h2><span class="chip line">%s</span></div>'
-                     '<div class="sketch">%s</div><div><h3>%s</h3><p class="say">%s</p></div><div><h3>%s</h3><ul>%s</ul></div>%s%s</section>'
-                     % (i, badge, escape(str(sh.get('title', ''))), escape(str(tchip)), svg, L['say'], say, L['direction'], dirs, modenote, callout))
+                     '<div class="sketch">%s</div><div><h3>%s</h3><p class="say">%s</p></div><div><h3>%s</h3><ul>%s</ul></div>%s%s%s</section>'
+                     % (i, badge, escape(str(sh.get('title', ''))), escape(str(tchip)), svg, L['say'], say, L['direction'], dirs, modenote, callout, trans))
+    cap = max(1, min(3, len(shots) // 2))
+    if ntrans[0] > cap:
+        issues.append('%d انتقالات بـ%d لقطات — كثرتها تفقدها أثرها. خل %d بالكثير على أقوى مكان (اللفّة أو دخلة المنتج)، والباقي قص عادي'
+                      % (ntrans[0], len(shots), cap))
     rows = ''
     for p in parts:
         sh = p.get('shot'); shl = ' · '.join(str(v) for v in sh) if isinstance(sh, list) else sh
@@ -1889,6 +1942,9 @@ ul{margin:0;padding-inline-start:20px;font-size:15px;line-height:1.75}
 .mode.camera{background:var(--accent);color:var(--card);border:2px solid var(--accent)}
 .mode.voiceover{background:var(--card);color:var(--accent);border:2px dashed var(--accent)}
 .modenote{border-radius:10px;padding:8px 12px;background:var(--soft)}
+.trans{border-inline-start:4px solid var(--accent);border-radius:8px;padding:8px 12px;background:var(--soft)}
+.trans .th{margin:0 0 4px;font-weight:800;font-size:15px}
+.trans ul{margin:0;padding-inline-start:18px;font-size:14px;line-height:1.7}
 .modenote.camera{border:1.5px solid var(--accent)}
 .modenote.voiceover{border:1.5px dashed var(--accent)}
 .modenote p{margin:0;font-size:14px;line-height:1.7;font-weight:700}
