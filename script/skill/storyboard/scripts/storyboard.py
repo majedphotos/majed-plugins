@@ -1645,6 +1645,8 @@ LABELS = {
                note_camera='قدام الكاميرا: تقول الكلام وأنت بالكادر.',
                note_voiceover='فويس أوفر: صوّر اللقطة بلا كلام، والكلام تسجّله بروحه بعدين وينركّب عليها.',
                note_silent='فويس أوفر: صوّر اللقطة بلا كلام.',
+               gen_badge='✨ لقطة مولّدة', note_gen='لا تصوّرها: تتولّد بالذكاء وتنركّب بين لقطاتك. عطنا لقطة من نفس المكان والوقت عشان تطابق إضاءتها.',
+               before_gen='لا تصوّر %(w)s %(n)s: مولّدة بالذكاء.',
                shot_one='اللقطة', shot_many='اللقطات', and_=' و',
                before_vo='%(vo_word)s %(vo)s فويس أوفر: صوّرها بلا كلام، وسجّل صوتها بعد التصوير بمكان هادي والجوال قريب من فمك.',
                before_cam='%(cam_word)s %(cam)s قدام الكاميرا: تقول كلامها وأنت بالكادر.',
@@ -1660,6 +1662,8 @@ LABELS = {
                note_camera='On camera: you say the lines while in frame.',
                note_voiceover='Voiceover: film this shot without talking; record the lines separately and lay them over it.',
                note_silent='Voiceover: film this shot without talking.',
+               gen_badge='✨ AI-generated', note_gen='Do not film this one: it is generated and cut between your real shots. Film a reference in the same place and light so it matches.',
+               before_gen='Do not film %(w)s %(n)s: AI-generated.',
                shot_one='Shot', shot_many='Shots', and_=', ',
                before_vo='%(vo_word)s %(vo)s are voiceover: film them silent, then record the audio afterwards somewhere quiet with the phone close to your mouth.',
                before_cam='%(cam_word)s %(cam)s are on camera: say the lines while in frame.',
@@ -1710,21 +1714,28 @@ def shot_mode(sh):
     return MODES.get(m)
 
 
+def shot_generated(sh):
+    """لقطة تتولّد بالذكاء بدل ما تتصوّر: "source": "generated" (الافتراضي تصوير حقيقي)."""
+    return str(sh.get('source') or '').strip().lower() in ('generated', 'gen', 'ai', 'مولدة', 'مولّدة')
+
+
 def mode_before(modes, L):
     """أول نقطة بـ«قبل لا تصوّر»: أرقام لقطات الفويس وأرقام لقطات الكاميرا."""
     cam = [i for i, m in enumerate(modes, 1) if m == 'camera']
     vo = [i for i, m in enumerate(modes, 1) if m == 'voiceover']
-    if not cam and not vo:
+    gen = [i for i, m in enumerate(modes, 1) if m == 'gen']
+    if not cam and not vo and not gen:
         return ''
     known = None not in modes          # لقطة بلا mode صحيح؟ لا نقول «كل اللقطات»
-    if not vo and known:
+    if not vo and not gen and known:
         return L['before_all_cam']
-    if not cam and known:
+    if not cam and not gen and known:
         return L['before_all_vo']
     nums = lambda ns: L['and_'].join(str(n) for n in ns)
     word = lambda ns: L['shot_one'] if len(ns) == 1 else L['shot_many']
     d = dict(vo=nums(vo), cam=nums(cam), vo_word=word(vo), cam_word=word(cam))
-    return ' '.join(([L['before_vo'] % d] if vo else []) + ([L['before_cam'] % d] if cam else []))
+    return ' '.join(([L['before_vo'] % d] if vo else []) + ([L['before_cam'] % d] if cam else [])
+                    + ([L['before_gen'] % dict(w=word(gen), n=nums(gen))] if gen else []))
 
 
 def shots_word(n, lang):
@@ -1815,7 +1826,11 @@ def build(spec):
     svgs = []; cards = []; maps = []; modes = []
     ntrans = [0]
     for i, sh in enumerate(shots, 1):
-        mode = shot_mode(sh); modes.append(mode)
+        mode = shot_mode(sh); gen = shot_generated(sh); modes.append('gen' if gen and mode else mode)
+        if gen and mode == 'camera':
+            issues.append('اللقطة %d: مولّدة وهو يتكلم فيها — وجه صاحب الحساب ما يتولّد. صوّرها حقيقي، أو خلها "voiceover" بلا وجهه' % i)
+        if sh.get('source') and not gen and str(sh['source']).strip().lower() not in ('real', 'camera', 'حقيقي'):
+            issues.append('اللقطة %d: source %r مو معروف — "generated" أو شيله (الافتراضي تصوير حقيقي)' % (i, sh['source']))
         if mode is None:
             issues.append('اللقطة %d: حقل mode %s — كل لقطة لازم يكون لها "mode": "camera" (يتكلم وهو بالكادر) أو "voiceover" (يصوّر بلا كلام والصوت ينسجّل بروحه)'
                           % (i, 'ناقص' if not sh.get('mode') else 'قيمته %r غلط' % sh.get('mode')))
@@ -1876,6 +1891,8 @@ def build(spec):
         if mode:
             badge = '<span class="mode %s">%s</span>' % (mode, escape(L['mode_' + mode]))
             nkey = 'note_silent' if (mode == 'voiceover' and not txt.strip() and sh.get('say') is None) else 'note_' + mode
+            if gen:
+                badge += '<span class="mode gen">%s</span>' % escape(L['gen_badge']); nkey = 'note_gen'
             modenote = '<div class="modenote %s"><p>%s</p></div>' % (mode, escape(L[nkey]))
         cards.append('<section class="card shot"><div class="shot-head"><span class="num">%02d</span>%s<h2>%s</h2><span class="chip line">%s</span></div>'
                      '<div class="sketch">%s</div><div><h3>%s</h3><p class="say">%s</p></div><div><h3>%s</h3><ul>%s</ul></div>%s%s%s</section>'
@@ -1940,6 +1957,7 @@ ul{margin:0;padding-inline-start:20px;font-size:15px;line-height:1.75}
 .callout p{margin:0;font-size:15px;line-height:1.75;font-weight:700}
 .mode{font-size:14px;font-weight:800;padding:4px 12px;border-radius:99px;white-space:nowrap}
 .mode.camera{background:var(--accent);color:var(--card);border:2px solid var(--accent)}
+.mode.gen{background:var(--soft);color:var(--ink);border:2px dotted var(--ink)}
 .mode.voiceover{background:var(--card);color:var(--accent);border:2px dashed var(--accent)}
 .modenote{border-radius:10px;padding:8px 12px;background:var(--soft)}
 .trans{border-inline-start:4px solid var(--accent);border-radius:8px;padding:8px 12px;background:var(--soft)}
